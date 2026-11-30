@@ -59,7 +59,35 @@ interface ChatReply {
 	results: SearchResult[]
 }
 
+interface ServiceUsage {
+	service: string
+	label: string
+	totalCalls: number
+	failedCalls: number
+}
+
+interface TrendingItem {
+	vendor: string
+	vendorItemId: string
+	name: string
+	trackerCount: number
+}
+
+interface AccountStatus {
+	id: string
+	role: string
+	disabled: boolean
+}
+
+interface VendorStatus {
+	name: string
+	label: string
+	enabled: boolean
+	configured: boolean
+}
+
 const ITEM_COLUMN_COUNT = 8
+const TRENDING_COLUMN_COUNT = 4
 const SEARCH_COLUMN_TITLES = ['Name', 'Condition', 'Price', 'Native Price', 'Track']
 const MAX_CHAT_MESSAGES = 30
 const CHAT_GREETING = "Hi! Tell me what you're shopping for and I'll find options on eBay."
@@ -88,6 +116,14 @@ const chatForm = document.querySelector<HTMLFormElement>('#chat-form')!
 const chatInput = document.querySelector<HTMLInputElement>('#chat-input')!
 const chatButton = document.querySelector<HTMLButtonElement>('#chat-button')!
 const chatClearButton = document.querySelector<HTMLButtonElement>('#chat-clear-button')!
+const adminSection = document.querySelector<HTMLElement>('#admin-section')!
+const adminRefreshButton = document.querySelector<HTMLButtonElement>('#admin-refresh-button')!
+const usageBody = document.querySelector<HTMLTableSectionElement>('#usage-body')!
+const trendingBody = document.querySelector<HTMLTableSectionElement>('#trending-body')!
+const accountLookupForm = document.querySelector<HTMLFormElement>('#account-lookup-form')!
+const accountTable = document.querySelector<HTMLTableElement>('#account-table')!
+const accountBody = document.querySelector<HTMLTableSectionElement>('#account-body')!
+const vendorsBody = document.querySelector<HTMLTableSectionElement>('#vendors-body')!
 
 let trackedItems: TrackedItem[] = []
 let chatHistory: ChatMessage[] = []
@@ -694,6 +730,170 @@ async function handleSaveCurrency(event: SubmitEvent) {
 	showStatus('Currency saved.')
 }
 
+function describeEnabled(enabled: boolean): string {
+	if (enabled) {
+		return 'Enabled'
+	}
+	return 'Disabled'
+}
+
+function toggleLabel(enabled: boolean): string {
+	if (enabled) {
+		return 'Disable'
+	}
+	return 'Enable'
+}
+
+function describeCredentials(configured: boolean): string {
+	if (configured) {
+		return 'Set'
+	}
+	return 'Missing'
+}
+
+function renderUsage(services: ServiceUsage[]) {
+	usageBody.replaceChildren()
+	for (const service of services) {
+		const row = usageBody.insertRow()
+		addCell(row, service.label)
+		addCell(row, String(service.totalCalls))
+		addCell(row, String(service.failedCalls))
+	}
+}
+
+function renderTrending(items: TrendingItem[]) {
+	trendingBody.replaceChildren()
+	if (items.length === 0) {
+		const row = trendingBody.insertRow()
+		const cell = addCell(row, 'No tracked items yet.')
+		cell.colSpan = TRENDING_COLUMN_COUNT
+		return
+	}
+	for (const item of items) {
+		const row = trendingBody.insertRow()
+		addCell(row, vendorLabel(item.vendor))
+		addCell(row, item.vendorItemId)
+		addCell(row, item.name)
+		addCell(row, String(item.trackerCount))
+	}
+}
+
+function renderVendors(vendors: VendorStatus[]) {
+	vendorsBody.replaceChildren()
+	for (const vendor of vendors) {
+		const row = vendorsBody.insertRow()
+		addCell(row, vendor.label)
+		addCell(row, describeEnabled(vendor.enabled))
+		addCell(row, describeCredentials(vendor.configured))
+		const actionCell = row.insertCell()
+		actionCell.append(createButton(toggleLabel(vendor.enabled), () => setVendorEnabled(vendor.name, !vendor.enabled)))
+	}
+}
+
+function showAccount(account: AccountStatus) {
+	accountBody.replaceChildren()
+	const row = accountBody.insertRow()
+	const enabled = !account.disabled
+	addCell(row, account.id)
+	addCell(row, account.role)
+	addCell(row, describeEnabled(enabled))
+	const actionCell = row.insertCell()
+	actionCell.append(createButton(toggleLabel(enabled), () => setAccountDisabled(account.id, enabled)))
+	accountTable.hidden = false
+}
+
+function hideAccount() {
+	accountBody.replaceChildren()
+	accountTable.hidden = true
+}
+
+async function loadVendors() {
+	const body = await apiRequest('GET', '/api/admin/vendors')
+	renderVendors(body.vendors)
+}
+
+async function loadAdminData(): Promise<boolean> {
+	try {
+		const usage = await apiRequest('GET', '/api/admin/usage')
+		renderUsage(usage.services)
+		const trending = await apiRequest('GET', '/api/admin/trending')
+		renderTrending(trending.items)
+		await loadVendors()
+	} catch (error) {
+		showStatus(readErrorText(error))
+		return false
+	}
+	return true
+}
+
+async function handleAdminRefresh() {
+	showStatus('Refreshing admin data...')
+	const loaded = await loadAdminData()
+	if (loaded) {
+		showStatus('')
+	}
+}
+
+async function setVendorEnabled(name: string, enabled: boolean) {
+	showStatus('Saving vendor status...')
+	try {
+		await apiRequest('PATCH', `/api/admin/vendors/${name}`, { enabled })
+		await loadVendors()
+	} catch (error) {
+		showStatus(readErrorText(error))
+		return
+	}
+	showStatus('Vendor status saved.')
+}
+
+async function handleAccountLookup(event: SubmitEvent) {
+	event.preventDefault()
+	const fields = new FormData(accountLookupForm)
+	const userId = String(fields.get('userId')).trim()
+	if (userId === '') {
+		return
+	}
+
+	hideAccount()
+	showStatus('Looking up account...')
+	try {
+		const account = await apiRequest('GET', `/api/admin/users/${encodeURIComponent(userId)}`)
+		showAccount(account)
+		showStatus('')
+	} catch (error) {
+		showStatus(readErrorText(error))
+	}
+}
+
+async function setAccountDisabled(userId: string, disabled: boolean) {
+	showStatus('Saving account status...')
+	try {
+		const account = await apiRequest('PATCH', `/api/admin/users/${encodeURIComponent(userId)}`, { disabled })
+		showAccount(account)
+		showStatus('Account status saved.')
+	} catch (error) {
+		showStatus(readErrorText(error))
+	}
+}
+
+function hideAdmin() {
+	adminSection.hidden = true
+	usageBody.replaceChildren()
+	trendingBody.replaceChildren()
+	vendorsBody.replaceChildren()
+	accountLookupForm.reset()
+	hideAccount()
+}
+
+async function showAdminIfAllowed(role: string) {
+	if (role !== 'admin') {
+		hideAdmin()
+		return
+	}
+	adminSection.hidden = false
+	await loadAdminData()
+}
+
 function showSignedOut() {
 	authSection.hidden = false
 	accountSection.hidden = true
@@ -706,6 +906,7 @@ function showSignedOut() {
 	itemsBody.replaceChildren()
 	clearChat()
 	hideHistory()
+	hideAdmin()
 }
 
 function showSignedIn(email: string) {
@@ -737,6 +938,7 @@ async function loadAccount() {
 	startPriceUpdates()
 	await loadCurrencies(profile.preferredCurrency)
 	await loadItems()
+	await showAdminIfAllowed(profile.role)
 }
 
 async function keepSession(body: any) {
@@ -799,6 +1001,8 @@ currencyForm.addEventListener('submit', handleSaveCurrency)
 addItemForm.addEventListener('submit', handleAddItem)
 chatForm.addEventListener('submit', handleChat)
 chatClearButton.addEventListener('click', clearChat)
+adminRefreshButton.addEventListener('click', handleAdminRefresh)
+accountLookupForm.addEventListener('submit', handleAccountLookup)
 
 clearChat()
 loadAccount()

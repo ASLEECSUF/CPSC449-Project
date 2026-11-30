@@ -79,6 +79,66 @@
 			<svg id="history-graph"></svg>
 		</section>
 
+		<section id="admin-section" hidden>
+			<h2>Admin</h2>
+			<button type="button" id="admin-refresh-button">Refresh</button>
+
+			<h3>API Usage</h3>
+			<table>
+				<thead>
+					<tr>
+						<th>Service</th>
+						<th>Total Calls</th>
+						<th>Failed Calls</th>
+					</tr>
+				</thead>
+				<tbody id="usage-body"></tbody>
+			</table>
+
+			<h3>Trending Items</h3>
+			<table>
+				<thead>
+					<tr>
+						<th>Vendor</th>
+						<th>Item ID</th>
+						<th>Name</th>
+						<th>Trackers</th>
+					</tr>
+				</thead>
+				<tbody id="trending-body"></tbody>
+			</table>
+
+			<h3>Account Status</h3>
+			<form id="account-lookup-form">
+				<label>User ID <input type="text" name="userId" autocomplete="off" required /></label>
+				<button type="submit">Look Up</button>
+			</form>
+			<table id="account-table" hidden>
+				<thead>
+					<tr>
+						<th>User ID</th>
+						<th>Role</th>
+						<th>Status</th>
+						<th>Action</th>
+					</tr>
+				</thead>
+				<tbody id="account-body"></tbody>
+			</table>
+
+			<h3>Vendor Status</h3>
+			<table>
+				<thead>
+					<tr>
+						<th>Vendor</th>
+						<th>Status</th>
+						<th>Credentials</th>
+						<th>Action</th>
+					</tr>
+				</thead>
+				<tbody id="vendors-body"></tbody>
+			</table>
+		</section>
+
 		<script type="module" src="/src/main.ts"></script>
 	</body>
 </html>

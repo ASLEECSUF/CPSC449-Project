@@ -16,7 +16,10 @@ import {
 } from './apis.js'
 import config from './config.js'
 import {
+	countApiCalls,
+	countFailedApiCalls,
 	deleteOwnedItem,
+	findAccount,
 	findOwnedItem,
 	findOwnedItemByVendorId,
 	findProfile,
@@ -26,10 +29,14 @@ import {
 	isVendorEnabled,
 	listOwnedItems,
 	listOwnedPriceHistory,
+	listTrendingItems,
+	listVendors,
 	signIn,
 	signUp,
+	updateAccountDisabled,
 	updateOwnedTargetPrice,
 	updatePreferredCurrency,
+	updateVendorEnabled,
 } from './db.js'
 import { startPoller, stopPoller } from './poller.js'
 
@@ -48,6 +55,14 @@ const VENDOR_LABELS = {
 	amazon: 'Amazon',
 	ebay: 'eBay',
 }
+const VENDOR_NAMES = ['amazon', 'ebay']
+const USAGE_SERVICES = [
+	{ service: 'brightdata', label: 'Bright Data' },
+	{ service: 'ebay', label: 'eBay' },
+	{ service: 'frankfurter', label: 'Frankfurter' },
+	{ service: 'llm', label: 'LLM' },
+]
+const TRENDING_LIMIT = 20
 
 function isClientAuthError(error) {
 	return isAuthError(error) && error.status >= 400 && error.status < 500
@@ -720,6 +735,165 @@ async function postChat(request, response) {
 	})
 }
 
+async function toUsageBody(usageService) {
+	return {
+		service: usageService.service,
+		label: usageService.label,
+		totalCalls: await countApiCalls(usageService.service),
+		failedCalls: await countFailedApiCalls(usageService.service),
+	}
+}
+
+async function getUsage(_request, response) {
+	const services = []
+	try {
+		for (const usageService of USAGE_SERVICES) {
+			services.push(await toUsageBody(usageService))
+		}
+	} catch (error) {
+		console.error('API usage lookup failed:', error)
+		response.status(502).json({ error: 'Usage service is unavailable' })
+		return
+	}
+	response.json({ services })
+}
+
+function toTrendingBody(row) {
+	return {
+		vendor: row.vendor,
+		vendorItemId: row.vendor_item_id,
+		name: row.name,
+		trackerCount: Number(row.tracker_count),
+	}
+}
+
+async function getTrending(_request, response) {
+	let rows
+	try {
+		rows = await listTrendingItems(TRENDING_LIMIT)
+	} catch (error) {
+		console.error('Trending item lookup failed:', error)
+		response.status(502).json({ error: 'Trending service is unavailable' })
+		return
+	}
+
+	const items = []
+	for (const row of rows) {
+		items.push(toTrendingBody(row))
+	}
+	response.json({ items })
+}
+
+function toAccountBody(account) {
+	return {
+		id: account.id,
+		role: account.role,
+		disabled: account.disabled,
+	}
+}
+
+async function getAccount(request, response) {
+	let account
+	try {
+		account = await findAccount(request.params.id)
+	} catch (error) {
+		if (error?.code !== INVALID_TEXT_REPRESENTATION) {
+			console.error('Account lookup failed:', error)
+			response.status(502).json({ error: 'Account service is unavailable' })
+			return
+		}
+	}
+	if (!account) {
+		response.status(404).json({ error: 'User not found' })
+		return
+	}
+	response.json(toAccountBody(account))
+}
+
+async function patchAccount(request, response) {
+	const disabled = request.body?.disabled
+	if (typeof disabled !== 'boolean') {
+		response.status(400).json({ error: 'disabled must be true or false' })
+		return
+	}
+	if (disabled && request.params.id === request.user.id) {
+		response.status(400).json({ error: 'You cannot disable your own account' })
+		return
+	}
+
+	let account
+	try {
+		account = await updateAccountDisabled(request.params.id, disabled)
+	} catch (error) {
+		if (error?.code !== INVALID_TEXT_REPRESENTATION) {
+			console.error('Account update failed:', error)
+			response.status(502).json({ error: 'Account service is unavailable' })
+			return
+		}
+	}
+	if (!account) {
+		response.status(404).json({ error: 'User not found' })
+		return
+	}
+	response.json(toAccountBody(account))
+}
+
+function toVendorBody(vendor) {
+	return {
+		name: vendor.name,
+		label: VENDOR_LABELS[vendor.name],
+		enabled: vendor.enabled,
+		configured: isVendorConfigured(vendor.name),
+		updatedAt: vendor.updated_at,
+	}
+}
+
+async function getVendors(_request, response) {
+	let rows
+	try {
+		rows = await listVendors()
+	} catch (error) {
+		console.error('Vendor list failed:', error)
+		response.status(502).json({ error: 'Vendor service is unavailable' })
+		return
+	}
+
+	const vendors = []
+	for (const row of rows) {
+		if (VENDOR_NAMES.includes(row.name)) {
+			vendors.push(toVendorBody(row))
+		}
+	}
+	response.json({ vendors })
+}
+
+async function patchVendor(request, response) {
+	const name = request.params.name
+	if (!VENDOR_NAMES.includes(name)) {
+		response.status(404).json({ error: 'Vendor not found' })
+		return
+	}
+	const enabled = request.body?.enabled
+	if (typeof enabled !== 'boolean') {
+		response.status(400).json({ error: 'enabled must be true or false' })
+		return
+	}
+
+	let vendor
+	try {
+		vendor = await updateVendorEnabled(name, enabled)
+	} catch (error) {
+		console.error('Vendor update failed:', error)
+		response.status(502).json({ error: 'Vendor service is unavailable' })
+		return
+	}
+	if (!vendor) {
+		response.status(404).json({ error: 'Vendor not found' })
+		return
+	}
+	response.json(toVendorBody(vendor))
+}
+
 const itemRouter = Router()
 itemRouter.use(requireAuth)
 itemRouter.param('id', loadOwnedItem)
@@ -731,6 +905,12 @@ itemRouter.get('/:id/history', getItemHistory)
 
 const adminRouter = Router()
 adminRouter.use(requireAuth, requireAdmin)
+adminRouter.get('/usage', getUsage)
+adminRouter.get('/trending', getTrending)
+adminRouter.get('/users/:id', getAccount)
+adminRouter.patch('/users/:id', patchAccount)
+adminRouter.get('/vendors', getVendors)
+adminRouter.patch('/vendors/:name', patchVendor)
 
 const app = express()
 app.use(express.json())

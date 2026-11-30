@@ -79,6 +79,95 @@ export async function recordApiUsage(service, operation, succeeded) {
 	}
 }
 
+async function countUsageRows(service, failedOnly) {
+	let query = supabaseAdmin
+		.from('api_usage')
+		.select('id', { count: 'exact', head: true })
+		.eq('service', service)
+	if (failedOnly) {
+		query = query.eq('succeeded', false)
+	}
+	const { count, error } = await query
+	if (error) {
+		throw error
+	}
+	return count
+}
+
+export async function countApiCalls(service) {
+	return countUsageRows(service, false)
+}
+
+export async function countFailedApiCalls(service) {
+	return countUsageRows(service, true)
+}
+
+export async function listTrendingItems(limit) {
+	const { data, error } = await supabaseAdmin
+		.from('trending_items')
+		.select('vendor, vendor_item_id, name, tracker_count')
+		.order('tracker_count', { ascending: false })
+		.order('name')
+		.limit(limit)
+	if (error) {
+		throw error
+	}
+	return data
+}
+
+const ACCOUNT_COLUMNS = 'id, role, disabled'
+
+export async function findAccount(userId) {
+	const { data, error } = await supabaseAdmin
+		.from('profiles')
+		.select(ACCOUNT_COLUMNS)
+		.eq('id', userId)
+		.maybeSingle()
+	if (error) {
+		throw error
+	}
+	return data
+}
+
+export async function updateAccountDisabled(userId, disabled) {
+	const { data, error } = await supabaseAdmin
+		.from('profiles')
+		.update({ disabled })
+		.eq('id', userId)
+		.select(ACCOUNT_COLUMNS)
+		.maybeSingle()
+	if (error) {
+		throw error
+	}
+	return data
+}
+
+const VENDOR_COLUMNS = 'name, enabled, updated_at'
+
+export async function listVendors() {
+	const { data, error } = await supabaseAdmin
+		.from('vendors')
+		.select(VENDOR_COLUMNS)
+		.order('name')
+	if (error) {
+		throw error
+	}
+	return data
+}
+
+export async function updateVendorEnabled(name, enabled) {
+	const { data, error } = await supabaseAdmin
+		.from('vendors')
+		.update({ enabled, updated_at: new Date().toISOString() })
+		.eq('name', name)
+		.select(VENDOR_COLUMNS)
+		.maybeSingle()
+	if (error) {
+		throw error
+	}
+	return data
+}
+
 const ITEM_COLUMNS ='id, user_id, vendor, vendor_item_id, url, name, target_price, current_price, currency, created_at'
 
 export async function listOwnedItems(userId) {
